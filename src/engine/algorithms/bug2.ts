@@ -79,13 +79,23 @@ export function runBug2(
   let curEdge = -1;
   let curEdgeT = 0;
   let hitPoint: Point = { ...start };
+  let hitObsIdx = -1;
+  let hitEdgeIdx = -1;
+  let hitEdgeU = 0;
   let hitDistToGoal = Infinity;
   let stepsOnBoundary = 0;
   let hitCount = 0;
   let leaveCount = 0;
+  let reversedForHit = false;
+  let activeDirSign = dirSign;
   const visitedHits: Point[] = [];
 
   const findFirstObstacleIntersection = (a: Point, b: Point): EdgeHit | null => {
+    const segLen = dist(a, b);
+    if (segLen < 1e-7) return null;
+    const ux = (b.x - a.x) / segLen;
+    const uy = (b.y - a.y) / segLen;
+
     let best: EdgeHit | null = null;
     let bestT = Infinity;
 
@@ -96,14 +106,17 @@ export function runBug2(
         const c = verts[e];
         const d = verts[(e + 1) % n];
         const inter = segmentIntersection(a, b, c, d);
-        if (inter && inter.t > 1e-4 && inter.t < bestT) {
-          // Ensure stepping slightly past intersection actually enters obstacle interior
-          const probeT = Math.min(1, inter.t + 0.02);
+        if (inter && inter.t < bestT) {
+          // Only count as a hit if stepping slightly past the intersection enters the polygon interior.
+          // This prevents false hits when leaving an obstacle boundary into free space.
+          const remDist = (1 - inter.t) * segLen;
+          const probeOffset = Math.min(0.35, remDist * 0.5);
+          if (probeOffset <= 1e-6) continue;
           const probe = {
-            x: a.x + probeT * (b.x - a.x),
-            y: a.y + probeT * (b.y - a.y),
+            x: inter.point.x + ux * probeOffset,
+            y: inter.point.y + uy * probeOffset,
           };
-          if (isPointInPolygon(probe, verts, false) || inter.t < 1 - 1e-4) {
+          if (isPointInPolygon(probe, verts, false)) {
             bestT = inter.t;
             best = {
               point: inter.point,
@@ -124,16 +137,18 @@ export function runBug2(
     if (dGoal < 1e-3) return true;
     const ux = (goal.x - pt.x) / dGoal;
     const uy = (goal.y - pt.y) / dGoal;
-    const probe = { x: pt.x + ux * Math.min(2.0, dGoal * 0.5), y: pt.y + uy * Math.min(2.0, dGoal * 0.5) };
-    if (!isPointInMap(probe, width, height)) return false;
-    for (let o = 0; o < ccwPolys.length; o++) {
-      if (isPointInPolygon(probe, ccwPolys[o], false)) {
+    for (const dProbe of [0.35, 1.5]) {
+      const step = Math.min(dProbe, dGoal * 0.5);
+      const probe = { x: pt.x + ux * step, y: pt.y + uy * step };
+      if (!isPointInMap(probe, width, height)) return false;
+      for (let o = 0; o < ccwPolys.length; o++) {
+        if (isPointInPolygon(probe, ccwPolys[o], false)) {
+          return false;
+        }
+      }
+      if (activeObsIdx >= 0 && isPointInPolygon(probe, ccwPolys[activeObsIdx], false)) {
         return false;
       }
-    }
-    // Double check active obstacle specifically
-    if (activeObsIdx >= 0 && isPointInPolygon(probe, ccwPolys[activeObsIdx], false)) {
-      return false;
     }
     return true;
   };
@@ -177,7 +192,7 @@ export function runBug2(
         path.push({ ...pos });
 
         // Check if we hit this same spot before while attempting Bug2
-        const alreadyHit = visitedHits.some((vh) => dist(vh, pos) < stepSize * 1.1);
+        const alreadyHit = visitedHits.some((vh) => dist(vh, pos) < 0.75);
         if (alreadyHit) {
           status = 'unreachable';
           statusMessage = 'Ciclo chiuso rilevato su un punto di impatto: obiettivo irraggiungibile.';
@@ -197,18 +212,22 @@ export function runBug2(
         curObs = hit.obsIdx;
         curEdge = hit.edgeIdx;
         curEdgeT = hit.edgeU;
+        hitObsIdx = hit.obsIdx;
+        hitEdgeIdx = hit.edgeIdx;
+        hitEdgeU = hit.edgeU;
         stepsOnBoundary = 0;
+        reversedForHit = false;
+        activeDirSign = dirSign;
         mode = 'follow';
       }
     } else {
-      // Follow obstacle boundary
+      // Follow obstacle boundary along polygon edges (checking M-line on each sub-segment)
       const verts = ccwPolys[curObs];
       const n = verts.length;
       let remaining = stepSize;
-      let nextPos = { ...pos };
-      let switchedObstacle = false;
+      let leftBoundary = false;
+      let failedInFollow = false;
 
-      // Advance along polygon edges up to `remaining` distance
       let guard = 0;
       while (remaining > 1e-4 && guard < n + 2) {
         guard++;
@@ -216,142 +235,132 @@ export function runBug2(
         const vB = verts[(curEdge + 1) % n];
         const edgeLen = dist(vA, vB);
         if (edgeLen < 1e-5) {
-          curEdge = (curEdge + dirSign + n) % n;
-          curEdgeT = dirSign > 0 ? 0 : 1;
+          curEdge = (curEdge + activeDirSign + n) % n;
+          curEdgeT = activeDirSign > 0 ? 0 : 1;
           continue;
         }
 
-        const targetT = dirSign > 0 ? 1 : 0;
+        const targetT = activeDirSign > 0 ? 1 : 0;
         const distLeftOnEdge = Math.abs(targetT - curEdgeT) * edgeLen;
+        const subStart = { ...pos };
+        let subEnd: Point;
+        let reachedCorner = false;
 
         if (remaining <= distLeftOnEdge) {
-          const dt = (remaining / edgeLen) * dirSign;
+          const dt = (remaining / edgeLen) * activeDirSign;
           const nextT = curEdgeT + dt;
-          const candidateEnd = {
+          subEnd = {
             x: vA.x + nextT * (vB.x - vA.x),
             y: vA.y + nextT * (vB.y - vA.y),
           };
-
-          // Check if stepping along this edge intersects another obstacle (overlapping polygons)
-          let otherHit: EdgeHit | null = null;
-          let minOtherT = Infinity;
-          for (let o2 = 0; o2 < ccwPolys.length; o2++) {
-            if (o2 === curObs) continue;
-            const v2 = ccwPolys[o2];
-            for (let e2 = 0; e2 < v2.length; e2++) {
-              const inter = segmentIntersection(nextPos, candidateEnd, v2[e2], v2[(e2 + 1) % v2.length]);
-              if (inter && inter.t > 1e-3 && inter.t < minOtherT) {
-                minOtherT = inter.t;
-                otherHit = {
-                  point: inter.point,
-                  t: inter.t,
-                  obsIdx: o2,
-                  edgeIdx: e2,
-                  edgeU: inter.u,
-                };
-              }
-            }
-          }
-
-          if (otherHit) {
-            nextPos = otherHit.point;
-            curObs = otherHit.obsIdx;
-            curEdge = otherHit.edgeIdx;
-            curEdgeT = otherHit.edgeU;
-            switchedObstacle = true;
-            break;
-          }
-
           curEdgeT = nextT;
-          nextPos = candidateEnd;
           remaining = 0;
         } else {
-          const cornerPt = dirSign > 0 ? vB : vA;
-          // Check crossing another obstacle before corner
-          let otherHit: EdgeHit | null = null;
-          let minOtherT = Infinity;
-          for (let o2 = 0; o2 < ccwPolys.length; o2++) {
-            if (o2 === curObs) continue;
-            const v2 = ccwPolys[o2];
-            for (let e2 = 0; e2 < v2.length; e2++) {
-              const inter = segmentIntersection(nextPos, cornerPt, v2[e2], v2[(e2 + 1) % v2.length]);
-              if (inter && inter.t > 1e-3 && inter.t < minOtherT) {
-                minOtherT = inter.t;
-                otherHit = {
-                  point: inter.point,
-                  t: inter.t,
-                  obsIdx: o2,
-                  edgeIdx: e2,
-                  edgeU: inter.u,
-                };
-              }
+          subEnd = { ...(activeDirSign > 0 ? vB : vA) };
+          reachedCorner = true;
+          remaining -= distLeftOnEdge;
+        }
+
+        // Check if stepping along this edge intersects another obstacle (overlapping polygons)
+        let otherHit: EdgeHit | null = null;
+        let minOtherT = Infinity;
+        for (let o2 = 0; o2 < ccwPolys.length; o2++) {
+          if (o2 === curObs) continue;
+          const v2 = ccwPolys[o2];
+          for (let e2 = 0; e2 < v2.length; e2++) {
+            const inter = segmentIntersection(subStart, subEnd, v2[e2], v2[(e2 + 1) % v2.length]);
+            if (inter && inter.t > 1e-3 && inter.t < minOtherT) {
+              minOtherT = inter.t;
+              otherHit = {
+                point: inter.point,
+                t: inter.t,
+                obsIdx: o2,
+                edgeIdx: e2,
+                edgeU: inter.u,
+              };
             }
           }
-          if (otherHit) {
-            nextPos = otherHit.point;
-            curObs = otherHit.obsIdx;
-            curEdge = otherHit.edgeIdx;
-            curEdgeT = otherHit.edgeU;
-            switchedObstacle = true;
-            break;
+        }
+
+        if (otherHit) {
+          pos = otherHit.point;
+          path.push({ ...pos });
+          curObs = otherHit.obsIdx;
+          curEdge = otherHit.edgeIdx;
+          curEdgeT = otherHit.edgeU;
+          stepsOnBoundary++;
+          break;
+        }
+
+        // Check map boundary on wall-attached obstacles
+        if (!isPointInMap(subEnd, width, height, 0.5)) {
+          if (!reversedForHit && hitObsIdx >= 0) {
+            reversedForHit = true;
+            activeDirSign = -activeDirSign;
+            pos = { ...hitPoint };
+            path.push({ ...pos });
+            curObs = hitObsIdx;
+            curEdge = hitEdgeIdx;
+            curEdgeT = hitEdgeU;
+            stepsOnBoundary = 0;
+          } else {
+            status = 'unreachable';
+            statusMessage = 'Il contorno dell’ostacolo esce dal bordo della mappa.';
+            failedInFollow = true;
           }
+          break;
+        }
 
-          remaining -= distLeftOnEdge;
-          nextPos = { ...cornerPt };
-          path.push({ ...nextPos });
-          curEdge = (curEdge + dirSign + n) % n;
-          curEdgeT = dirSign > 0 ? 0 : 1;
+        pos = subEnd;
+        path.push({ ...pos });
+        stepsOnBoundary++;
+
+        if (reachedCorner) {
+          curEdge = (curEdge + activeDirSign + n) % n;
+          curEdgeT = activeDirSign > 0 ? 0 : 1;
+        }
+
+        // Exact M-line intersection check on this sub-segment (never cuts corners!)
+        const mLineCross = segmentIntersection(subStart, pos, start, goal);
+        const checkPt = mLineCross ? mLineCross.point : pos;
+        const onM = mLineCross !== null || isOnMLine(pos);
+
+        if (
+          onM &&
+          dist(checkPt, hitPoint) > 0.25 &&
+          dist(checkPt, goal) < hitDistToGoal - 0.1 &&
+          canLeaveTowardGoal(checkPt, curObs)
+        ) {
+          pos = { ...checkPt };
+          if (!mLineCross) {
+            const proj = closestPointOnSegment(pos, start, goal);
+            if (dist(pos, proj.point) <= mTol && canLeaveTowardGoal(proj.point, curObs)) {
+              pos = proj.point;
+            }
+          }
+          path[path.length - 1] = { ...pos };
+          leaveCount++;
+          markers.push({
+            point: { ...pos },
+            type: 'leave',
+            label: `L${leaveCount}`,
+          });
+          mode = 'm_line';
+          leftBoundary = true;
+          break;
+        }
+
+        // Check full loop back to hitPoint
+        if (stepsOnBoundary > 6 && dist(pos, hitPoint) <= stepSize * 1.15) {
+          status = 'unreachable';
+          statusMessage = 'Perimetrato l’intero ostacolo senza trovare un punto di uscita valido.';
+          failedInFollow = true;
+          break;
         }
       }
 
-      // If robot hit map boundary, reverse boundary tracing direction
-      if (!isPointInMap(nextPos, width, height, 0.5)) {
-        status = 'unreachable';
-        statusMessage = 'Il contorno dell’ostacolo esce dal bordo della mappa.';
-        break;
-      }
-
-      // Check M-line crossing along the step (prevPos -> nextPos)
-      const prevPos = pos;
-      pos = nextPos;
-      path.push({ ...pos });
-      stepsOnBoundary++;
-
-      // Exact M-line intersection check between prevPos and pos
-      const mLineCross = segmentIntersection(prevPos, pos, start, goal);
-      const checkPt = mLineCross ? mLineCross.point : pos;
-
-      const onM = mLineCross !== null || isOnMLine(pos);
-      if (
-        !switchedObstacle &&
-        stepsOnBoundary > 3 &&
-        onM &&
-        dist(checkPt, goal) < hitDistToGoal - Math.max(2, stepSize * 0.5) &&
-        canLeaveTowardGoal(checkPt, curObs)
-      ) {
-        pos = { ...checkPt };
-        // Snap onto M-line cleanly
-        const proj = closestPointOnSegment(pos, start, goal);
-        if (dist(pos, proj.point) <= mTol && canLeaveTowardGoal(proj.point, curObs)) {
-          pos = proj.point;
-        }
-        path[path.length - 1] = { ...pos };
-        leaveCount++;
-        markers.push({
-          point: { ...pos },
-          type: 'leave',
-          label: `L${leaveCount}`,
-        });
-        mode = 'm_line';
-        continue;
-      }
-
-      // Check full loop back to hitPoint
-      if (stepsOnBoundary > 6 && dist(pos, hitPoint) <= stepSize * 1.15) {
-        status = 'unreachable';
-        statusMessage = 'Perimetrato l’intero ostacolo senza trovare un punto di uscita valido.';
-        break;
-      }
+      if (failedInFollow) break;
+      if (leftBoundary) continue;
     }
   }
 
