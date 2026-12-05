@@ -411,44 +411,38 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-slate-700">Stile traiettoria</span>
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeParams({
-                      ...params,
-                      cell_decomposition: {
-                        ...params.cell_decomposition,
-                        pathStyle: 'centroids',
-                      },
-                    })
-                  }
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    params.cell_decomposition.pathStyle === 'centroids'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Centri + Portali
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeParams({
-                      ...params,
-                      cell_decomposition: {
-                        ...params.cell_decomposition,
-                        pathStyle: 'optimized',
-                      },
-                    })
-                  }
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    params.cell_decomposition.pathStyle === 'optimized'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Ottimizzato
-                </button>
+                {(
+                  [
+                    { id: 'centroids', label: 'Centri + Portali' },
+                    { id: 'portals_linear', label: 'Portali (Segmenti)' },
+                    { id: 'portals_spline', label: 'Portali (Spline)' },
+                    { id: 'portals_bspline', label: 'Portali (B-Spline)' },
+                    { id: 'optimized', label: 'Ottimizzato' },
+                  ] as const
+                ).map((opt, idx) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeParams({
+                        ...params,
+                        cell_decomposition: {
+                          ...params.cell_decomposition,
+                          pathStyle: opt.id,
+                        },
+                      })
+                    }
+                    className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap truncate cursor-pointer ${
+                      idx === 4 ? 'col-span-2' : ''
+                    } ${
+                      params.cell_decomposition.pathStyle === opt.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 

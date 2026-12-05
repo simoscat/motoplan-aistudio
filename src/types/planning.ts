@@ -37,8 +37,15 @@ export interface Bug2Params {
   maxSteps: number;
 }
 
+export type CellPathStyle =
+  | 'centroids'
+  | 'portals_linear'
+  | 'portals_spline'
+  | 'portals_bspline'
+  | 'optimized';
+
 export interface CellDecompositionParams {
-  pathStyle: 'centroids' | 'optimized';
+  pathStyle: CellPathStyle;
   showCells: boolean;
   showDualGraph: boolean;
 }
@@ -149,6 +156,7 @@ export interface PlanningOverlays {
   cells?: DecomposedCell[];
   dualEdges?: GraphEdge[];
   portals?: Point[];
+  controlPolygon?: Point[];
 
   // Random Tree (RRT)
   treeNodes?: Point[];

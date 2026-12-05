@@ -435,6 +435,33 @@ export const PlannerCanvas: React.FC<PlannerCanvasProps> = ({
           ctx.fill();
         }
       }
+
+      if (ov.controlPolygon && ov.controlPolygon.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(15, 118, 110, 0.45)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ov.controlPolygon.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+
+        // Highlight active portal midpoints used as spline/B-spline control points
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#0F766E';
+        ctx.lineWidth = 1.5;
+        for (let i = 1; i < ov.controlPolygon.length - 1; i++) {
+          const pt = ov.controlPolygon[i];
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // 4b. Potential Field Vector Arrows
