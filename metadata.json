@@ -1,0 +1,6 @@
+{
+  "name": "MotoPlan — Simulatore di Motion Planning",
+  "description": "Simulatore interattivo di algoritmi di motion planning per robot puntiforme su mappe poligonali: Bug 2, Decomposizione in Celle, Random Tree (RRT), Campo di Potenziale, Diagramma di Voronoi e Roadmap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
